@@ -117,7 +117,9 @@ void GameSimulation::SimulationTick()
 
     ProcessDefaultPhysic();
 
-    ProcessLiquidPhysic();
+
+    ProcessLiquidPressure();
+    ProcessLiquidMovement();
    
     NormalizeVelocity();
 }
@@ -133,7 +135,7 @@ void GameSimulation::ProcessGravity()
             i.Updating = 1;
 
             auto cat = config.Materials.GetElement(i.OriginalMaterialID).StateCategory;
-            if (cat == StateCategoryEnum::liquid || cat == StateCategoryEnum::gas || cat == StateCategoryEnum::solid)
+            if (cat == StateCategoryEnum::solid || cat == StateCategoryEnum::liquid)
                 i.VelY += 0.1f;
         }
     }    
@@ -166,8 +168,8 @@ void GameSimulation::ProcessDefaultPhysic()
             int StepsX = static_cast<int>(tec.VelX);
             int StepsY = static_cast<int>(tec.VelY);
 
-            StepsX += (RandomFloat(x, y, TecTick) < abs(tec.VelX - static_cast<float> (StepsX))) * ((tec.VelX > 0) ? 1 : -1);
-            StepsY += (RandomFloat(x, y, TecTick) < abs(tec.VelY - static_cast<float> (StepsY))) * ((tec.VelY > 0) ? 1 : -1);
+            StepsX += (RandomFloat(x, y, TecTick, 2) < abs(tec.VelX - static_cast<float> (StepsX))) * ((tec.VelX > 0) ? 1 : -1);
+            StepsY += (RandomFloat(x, y, TecTick, 3) < abs(tec.VelY - static_cast<float> (StepsY))) * ((tec.VelY > 0) ? 1 : -1);
 
             if (StepsX == 0 && StepsY == 0) continue;
 
@@ -251,7 +253,7 @@ void GameSimulation::ProcessDefaultPhysic()
     }
 }
 
-void GameSimulation::ProcessLiquidPhysic() {
+void GameSimulation::ProcessLiquidPressure() {
     auto& config = GameConfigManager::GetGameConfigManager();
 
 
@@ -280,16 +282,25 @@ void GameSimulation::ProcessLiquidPhysic() {
             GameCell& tecB = GameField(x + step, y);
             auto& matB = config.Materials.GetElement(tecB.OriginalMaterialID);
 
-            if (matB.StateCategory != StateCategoryEnum::liquid || !tecB.Active) continue;
+            if (matB.StateCategory != StateCategoryEnum::liquid && tecB.Active) continue;
+            if (tecB.Active) {
+                float diff = tec.Pressure - tecB.Pressure;
+                diff *= static_cast<float> (step);
 
-            float diff = tec.Pressure - tecB.Pressure;
-            diff *= static_cast<float> (step);
+                tec.Pressure = std::max (tecB.Pressure, tec.Pressure);
+                tecB.Pressure = std::max (tecB.Pressure, tec.Pressure);
 
-            tec.Pressure = std::max (tecB.Pressure, tec.Pressure);
-            tecB.Pressure = std::max (tecB.Pressure, tec.Pressure);
-
-            tec.VelX += diff * 0.0001f;
-            tecB.VelX += diff * 0.0001f;
+                //tec.VelX += diff / mat.Density / 30;
+                //tecB.VelX += diff  / matB.Density / 30;
+                tec.MotivationX += diff / mat.Density / 30;
+                tecB.MotivationX += diff / matB.Density / 30;
+            }
+            else {
+                float diff = tec.Pressure;
+                diff *= static_cast<float> (step);
+                //tec.VelX += diff / mat.Density / 10;
+                tec.MotivationX += diff / mat.Density / 10;
+            }
         }
     }
 
@@ -323,10 +334,136 @@ void GameSimulation::ProcessLiquidPhysic() {
 
 
 
-      //      tec.VelY += diff * 0.0001f;
-     //       tecB.VelY += diff * 0.0001f;
+            //tec.VelY += diff * 0.0001f;
+            //tecB.VelY += diff * 0.0001f;
+             tec.MotivationY += diff * 0.0001f;
+            tecB.MotivationY += diff * 0.0001f;
+          
         }
     }
+}
+
+void GameSimulation::ProcessLiquidMovement()
+{
+    auto& config = GameConfigManager::GetGameConfigManager();
+
+
+    bool reverseX = (TecTick & 1);
+    int startX = reverseX ? GameSizeX - 1 : 0;
+    int endX = reverseX ? -1 : GameSizeX;
+    int stepX = reverseX ? -1 : 1;
+
+
+    for (int y = GameSizeY - 1; y >= 0; y--)
+    {
+        for (int x = startX; x != endX; x += stepX)
+        {
+            auto& tec = GameField(x, y);
+            if (!tec.Active || tec.Updating == 7 || tec.Updating == 8) continue;
+
+            tec.Updating = 7;
+
+            auto& mat = config.Materials.GetElement(tec.OriginalMaterialID);
+
+            if (mat.StateCategory != StateCategoryEnum::liquid) continue;
+
+         
+            auto TrySlide = [&](int sign)
+                {
+                    if (IsOutOfBounds(x + sign, y) || GameField(x + sign, y).Active) return false;
+                    std::swap(tec, GameField(x + sign, y));
+                    return true;
+                };
+
+            int firstSign = RandomFloat(x, y, TecTick, 5) > 0.5f ? 1 : -1;
+
+            if (TrySlide(firstSign) || TrySlide(-firstSign))  continue;
+
+
+            if (tec.Pressure > mat.Density * 20)
+            {
+                if (!IsOutOfBounds (x, y - 1) && !GameField(x, y - 1).Active && (IsOutOfBounds(x, y + 1) || GameField(x, y + 1).Active))
+                {
+                    tec.Pressure *= 0.3f;
+                    GameField(x, y - 1).Pressure *= 0.3f;
+                    tec.Updating = 8;
+                    std::swap(tec, GameField(x, y - 1));
+                  
+
+                    int tecX = x, tecY = y;
+
+                    bool OK = true;
+                    while (OK)
+                    {              
+                        OK = false;
+                        float weight = 0.f;                       
+
+
+                        const int dx[4] = { -1, 1,  0, 0 };
+                        const int dy[4] = { 0, 0, -1, 1 };
+
+                        GameCell* Cells[4] = { nullptr, nullptr, nullptr, nullptr };
+
+                        for (int i = 0; i < 4; ++i) {
+                            int nx = tecX + dx[i];
+                            int ny = tecY + dy[i];
+
+                            if (!IsOutOfBounds(nx, ny) && GameField(nx, ny).Updating != 8 && GameField(nx, ny).Active &&
+                                config.Materials.GetElement(GameField(nx, ny).OriginalMaterialID).StateCategory == StateCategoryEnum::liquid)
+                            {
+                                GameCell* cell = &GameField(nx, ny);                               
+                                float delta = (i < 2) ? (cell->MotivationX * -dx[i]) : (cell->MotivationY * -dy[i]);
+
+                                if (delta > 0) {
+                                    weight += delta;
+                                    Cells[i] = cell;
+                                }
+                            }
+                        }
+
+                        float ticket = RandomFloat(tecX, tecY, TecTick, 4) * weight;
+                        
+                        for (int i = 0; i < 4; i++)
+                        {
+                            if (!Cells[i]) continue;
+                            auto cell = Cells[i];
+
+                            
+                            float delta = (i < 2) ? (cell->MotivationX * -dx[i]) : (cell->MotivationY * -dy[i]);
+
+                            if (ticket <= delta)
+                            {
+                                int nx = tecX + dx[i];
+                                int ny = tecY + dy[i];
+                                cell->Updating = 8;
+                                std::swap(*cell, GameField(tecX, tecY));
+
+                                tecX = nx;
+                                tecY = ny;
+
+                                OK = true;
+
+                                break;
+                            }
+                            else
+                                ticket -= delta;
+                        }
+
+
+                    }
+                    
+
+                    continue;
+                }
+
+
+            }
+
+        }
+    }
+
+
+
 }
 
 
@@ -411,79 +548,6 @@ void GameSimulation::DoCollision(GameCell& a, GameCell& b, const uint8_t directi
 
 float GameSimulation::DoLiteCollision(GameCell& a, GameCell& b, uint8_t direction, int& xA, int& yA, int& xB, int& yB)
 {
-    /*  switch (direction) {
-    case 0: ny = 1.f; break; // a сверху, давит вниз
-    case 1: nx = 1.f; break; // a слева, давит вправо
-    case 2: ny = -1.f; break; // a снизу, давит вверх
-    case 3: nx = -1.f; break; // a справа, давит влево
-    default: return;
-    }
-*/
-
-    auto& config = GameConfigManager::GetGameConfigManager();
-
-    const auto& mat = config.Materials.GetElement(a.OriginalMaterialID);
-    const auto& target_mat = config.Materials.GetElement(b.OriginalMaterialID);
-
-if (mat.StateCategory == StateCategoryEnum::liquid || target_mat.StateCategory == StateCategoryEnum::liquid) return 0;
-
-    if ((target_mat.StateCategory == StateCategoryEnum::liquid || target_mat.StateCategory == StateCategoryEnum::gas)
-        && mat.Density > target_mat.Density)
-    {
-        return 1.f;
-    }
-
-    if (target_mat.StateCategory != StateCategoryEnum::solid || !target_mat.CanSlide)
-    {
-        DoCollision(a, GameField(xB, yB), direction, xA, yA);
-        return 0.f;
-    }
-
-       /* if (!direction && yA == yB-1 && xA == xB)
-        {
-            bool tried = 1;
-            if (RandomFloat(xA, yB, TecTick) > 0.5f)
-            {
-                Ch1:
-                if (xA > 0 && !GameField(xA - 1, yA).Active && !GameField(xA - 1, yA + 1).Active)
-                {
-                    DoCollision(a, b, direction, xA, yA, 0.3f);
-                    xB--;
-                    xA--;
-                    auto& NewB = GameField(xB, yA);
-                    std::swap(a, NewB);
-                    DoCollision(a, NewB, direction, xA, yA);
-                    return 0.7f;
-                }
-                else if (tried)
-                {
-                    tried = 0;
-                    goto Ch2;
-                }
-            }
-            else
-            {
-                Ch2:
-                if (xA < GameSizeX-1 && !GameField(xA + 1, yA).Active && !GameField(xA + 1, yA + 1).Active)
-                {
-                    DoCollision(a, b, direction, xA, yA, 0.3f);
-                    xB++;
-                    xA++;
-                    auto& NewB = GameField(xB, yA);
-                    std::swap(a, NewB);
-                    DoCollision(a, NewB, direction, xA, yA);
-                    return 0.7f;
-                }
-                else if (tried)
-                {
-                    tried = 0;
-                    goto Ch1;
-                }
-            }
-        }*/
-
-
-
     int normalX = 0, normalY = 0;
     int tangentX = 0, tangentY = 0;
 
@@ -496,45 +560,51 @@ if (mat.StateCategory == StateCategoryEnum::liquid || target_mat.StateCategory =
     default: return 0.0f;
     }
 
-    if (xB != xA + normalX || yB != yA + normalY)
+    auto& config = GameConfigManager::GetGameConfigManager();
+
+    const auto& mat = config.Materials.GetElement(a.OriginalMaterialID);
+    const auto& target_mat = config.Materials.GetElement(b.OriginalMaterialID);
+
+    if (mat.StateCategory == StateCategoryEnum::liquid && target_mat.StateCategory == StateCategoryEnum::liquid) return 0;
+
+    if ((target_mat.StateCategory == StateCategoryEnum::liquid || target_mat.StateCategory == StateCategoryEnum::gas)
+        && mat.Density > target_mat.Density)
     {
-        DoCollision(a, GameField(xB, yB), direction, xA, yA);
-        return 0.0f;
+        return 1.f;
     }
 
-    auto IsOutOfBounds = [&](int x, int y) {
-        return x < 0 || x >= GameSizeX || y < 0 || y >= GameSizeY;
-        };
+    if (target_mat.CanSlide)
+    {        
+        auto TrySlide = [&](int sign)
+            {
+                const int slideX = xA + tangentX * sign;
+                const int slideY = yA + tangentY * sign;
+                const int cornerX = slideX + normalX;
+                const int cornerY = slideY + normalY;
 
+                if (IsOutOfBounds(slideX, slideY) || GameField(slideX, slideY).Active) return false;
+                if (IsOutOfBounds(cornerX, cornerY) || GameField(cornerX, cornerY).Active) return false;
 
-    auto TrySlide = [&](int sign) -> bool
+                xB = slideX;
+                yB = slideY;
+
+                return true;
+            };
+
+        bool firstPositive = RandomFloat(xA, yA + xB + yB, TecTick, 1) > 0.5f;
+        int firstSign = firstPositive ? 1 : -1;
+
+        if (TrySlide(firstSign) || TrySlide(-firstSign))
         {
-            const int slideX = xA + tangentX * sign;
-            const int slideY = yA + tangentY * sign;
-            const int cornerX = slideX + normalX; 
-            const int cornerY = slideY + normalY;
+            DoCollision(a, b, direction, xA, yA, 0.3f);
+            return 0.7f;
 
-            if (IsOutOfBounds(slideX, slideY) || GameField(slideX, slideY).Active) return false;
-            if (IsOutOfBounds(cornerX, cornerY) || GameField(cornerX, cornerY).Active) return false;
-     
-            xB = slideX;
-            yB = slideY;
-
-            return true;
-        };
-
-    bool firstPositive = RandomFloat(xA, yA + xB + yB, TecTick) > 0.5f;
-    int firstSign = firstPositive ? 1 : -1;
-
-    if (TrySlide(firstSign) || TrySlide(-firstSign))
-    {
-        DoCollision(a, b, direction, xA, yA, 0.3f);
-        return 0.7f;
-
+        }
     }
+   
 
     DoCollision(a, GameField(xB, yB), direction, xA, yA);
-    return 0.0f;
+    return 0.f;
 }
 
    
@@ -544,30 +614,37 @@ void GameSimulation::NormalizeVelocity()
 {
     auto& config = GameConfigManager::GetGameConfigManager();
 
-    for (auto& i : GameField.GetVector())
+    for (int y = 0; y < GameSizeY; y++)
     {
-        if (i.Active && i.Updating != 1)
-        {
-            i.Updating = 3;
+        for (int x = 0; x < GameSizeX; x++) {
+            auto& i = GameField(x, y);
 
-            auto cat = config.Materials.GetElement(i.OriginalMaterialID).StateCategory;
-            if (cat == StateCategoryEnum::unmovable)
-            {
-                i.VelX = 0;
-                i.VelY = 0;
-            }
-            else
-            {
-                i.VelX *= 0.99;
-                i.VelY *= 0.99;
-                if (abs(i.VelX) < 0.01f) i.VelX = 0.f;
-                if (abs(i.VelY) < 0.01f) i.VelY = 0.f;
 
-                if (cat == StateCategoryEnum::liquid)
+            if (i.Active && i.Updating != 3)
+            {
+                i.Updating = 3;
+
+                auto cat = config.Materials.GetElement(i.OriginalMaterialID).StateCategory;
+                if (cat == StateCategoryEnum::unmovable)
                 {
-                    i.Pressure = std::max (i.Pressure * 0.95f, 0.f);
+                    i.VelX = 0;
+                    i.VelY = 0;
                 }
+                else
+                {
+                    i.VelX *= 0.99;
+                    i.VelY *= 0.99;
+                    if (abs(i.VelX) < 0.01f) i.VelX = 0.f;
+                    if (abs(i.VelY) < 0.01f) i.VelY = 0.f;
 
+                    if (cat == StateCategoryEnum::liquid)
+                    {
+                        i.Pressure = std::max (i.Pressure * 0.95f, 0.f);
+                        i.MotivationX *= 0.9f;
+                        i.MotivationY *= 0.9f;
+                    }
+
+                }
             }
         }
     }
@@ -575,11 +652,11 @@ void GameSimulation::NormalizeVelocity()
 
 
 
-inline uint32_t GameSimulation::Deterministic_hash(uint32_t x, uint32_t y, uint32_t tick) {
+inline uint32_t GameSimulation::Deterministic_hash(const uint32_t x, const uint32_t y, const uint32_t tick, const uint32_t type) {
    
-    uint32_t state = x * 73856093U ^ y * 19349663U ^ tick * 83492791U;
+    uint32_t state = x * 73856093U ^ y * 19349663U ^ tick * 83492791U ^ type * 2654435761U;
 
-    state ^= state >> 16;
+    state ^= state >> 16; 
     state *= 0x85ebca6b;
     state ^= state >> 13;
     state *= 0xc2b2ae35;
@@ -588,7 +665,12 @@ inline uint32_t GameSimulation::Deterministic_hash(uint32_t x, uint32_t y, uint3
     return state;
 }
 
-inline float GameSimulation::RandomFloat(const uint32_t x, const uint32_t y, const uint32_t tick)
+inline float GameSimulation::RandomFloat(const uint32_t x, const uint32_t y, const uint32_t tick, const uint32_t type = 0)
 {
-    return static_cast<float>(Deterministic_hash(x, y, tick)) / static_cast<float>(UINT32_MAX);
+    return static_cast<float>(Deterministic_hash(x, y, tick, type)) / static_cast<float>(UINT32_MAX);
+}
+
+inline bool GameSimulation::IsOutOfBounds (const int x, const int y) const
+{
+    return x < 0 || x >= GameSizeX || y < 0 || y >= GameSizeY;
 }
