@@ -120,7 +120,7 @@ void GameSimulation::SimulationTick()
 
     ProcessLiquidPressure();
     ProcessLiquidMovement();
-   
+
     NormalizeVelocity();
 }
 
@@ -138,14 +138,14 @@ void GameSimulation::ProcessGravity()
             if (cat == StateCategoryEnum::solid || cat == StateCategoryEnum::liquid)
                 i.VelY += 0.1f;
         }
-    }    
+    }
 }
 
 void GameSimulation::ProcessDefaultPhysic()
 {
     auto& config = GameConfigManager::GetGameConfigManager();
 
-   
+
     bool reverseX = (TecTick & 1);
     int startX = reverseX ? GameSizeX - 1 : 0;
     int endX = reverseX ? -1 : GameSizeX;
@@ -168,8 +168,8 @@ void GameSimulation::ProcessDefaultPhysic()
             int StepsX = static_cast<int>(tec.VelX);
             int StepsY = static_cast<int>(tec.VelY);
 
-            StepsX += (RandomFloat(x, y, TecTick, 2) < abs(tec.VelX - static_cast<float> (StepsX))) * ((tec.VelX > 0) ? 1 : -1);
-            StepsY += (RandomFloat(x, y, TecTick, 3) < abs(tec.VelY - static_cast<float> (StepsY))) * ((tec.VelY > 0) ? 1 : -1);
+            StepsX += (RandomFloat(x, y, TecTick, 2) < std::abs(tec.VelX - static_cast<float> (StepsX))) * ((tec.VelX > 0) ? 1 : -1);
+            StepsY += (RandomFloat(x, y, TecTick, 3) < std::abs(tec.VelY - static_cast<float> (StepsY))) * ((tec.VelY > 0) ? 1 : -1);
 
             if (StepsX == 0 && StepsY == 0) continue;
 
@@ -237,7 +237,7 @@ void GameSimulation::ProcessDefaultPhysic()
 
                 float stopping = DoLiteCollision(GameField(tecX, tecY), target, Direction, tecX, tecY, NextX, NextY);
                 MaxSteps *= static_cast<int> (stopping);
-                                            
+
                 if (stopping > 0)
                 {
                     std::swap(GameField(tecX, tecY), GameField(NextX, NextY));
@@ -338,7 +338,7 @@ void GameSimulation::ProcessLiquidPressure() {
             //tecB.VelY += diff * 0.0001f;
              tec.MotivationY += diff * 0.0001f;
             tecB.MotivationY += diff * 0.0001f;
-          
+
         }
     }
 }
@@ -367,7 +367,7 @@ void GameSimulation::ProcessLiquidMovement()
 
             if (mat.StateCategory != StateCategoryEnum::liquid) continue;
 
-         
+
             auto TrySlide = [&](int sign)
                 {
                     if (IsOutOfBounds(x + sign, y) || GameField(x + sign, y).Active) return false;
@@ -388,15 +388,15 @@ void GameSimulation::ProcessLiquidMovement()
                     GameField(x, y - 1).Pressure *= 0.3f;
                     tec.Updating = 8;
                     std::swap(tec, GameField(x, y - 1));
-                  
+
 
                     int tecX = x, tecY = y;
 
                     bool OK = true;
                     while (OK)
-                    {              
+                    {
                         OK = false;
-                        float weight = 0.f;                       
+                        float weight = 0.f;
 
 
                         const int dx[4] = { -1, 1,  0, 0 };
@@ -411,7 +411,7 @@ void GameSimulation::ProcessLiquidMovement()
                             if (!IsOutOfBounds(nx, ny) && GameField(nx, ny).Updating != 8 && GameField(nx, ny).Active &&
                                 config.Materials.GetElement(GameField(nx, ny).OriginalMaterialID).StateCategory == StateCategoryEnum::liquid)
                             {
-                                GameCell* cell = &GameField(nx, ny);                               
+                                GameCell* cell = &GameField(nx, ny);
                                 float delta = (i < 2) ? (cell->MotivationX * -dx[i]) : (cell->MotivationY * -dy[i]);
 
                                 if (delta > 0) {
@@ -422,13 +422,13 @@ void GameSimulation::ProcessLiquidMovement()
                         }
 
                         float ticket = RandomFloat(tecX, tecY, TecTick, 4) * weight;
-                        
+
                         for (int i = 0; i < 4; i++)
                         {
                             if (!Cells[i]) continue;
                             auto cell = Cells[i];
 
-                            
+
                             float delta = (i < 2) ? (cell->MotivationX * -dx[i]) : (cell->MotivationY * -dy[i]);
 
                             if (ticket <= delta)
@@ -451,7 +451,7 @@ void GameSimulation::ProcessLiquidMovement()
 
 
                     }
-                    
+
 
                     continue;
                 }
@@ -520,13 +520,13 @@ void GameSimulation::DoCollision(GameCell& a, GameCell& b, const uint8_t directi
         {
             a.VelX -= vRelX;
             b.VelX += vRelX;
-        }           
+        }
         else
         {
             a.VelY -= vRelY;
             b.VelY += vRelY;
         }
-           
+
     }
 
 
@@ -534,16 +534,16 @@ void GameSimulation::DoCollision(GameCell& a, GameCell& b, const uint8_t directi
     {
         float FrictionY = Fr * vRelX;
         bool vyN = a.VelY >= 0;
-        a.VelY = std::max(abs(a.VelY) - abs(FrictionY), 0.f) * ((vyN) ? 1.f : -1.f);
+        a.VelY = std::max(std::abs(a.VelY) - std::abs(FrictionY), 0.f) * ((vyN) ? 1.f : -1.f);
     }
     else
     {
         float FrictionX = Fr * vRelY;
         bool vxN = a.VelX >= 0;
-        a.VelX = std::max(abs(a.VelX) - abs(FrictionX), 0.f) * ((vxN) ? 1.f : -1.f);
+        a.VelX = std::max(std::abs(a.VelX) - std::abs(FrictionX), 0.f) * ((vxN) ? 1.f : -1.f);
     }
 
-  
+
 }
 
 float GameSimulation::DoLiteCollision(GameCell& a, GameCell& b, uint8_t direction, int& xA, int& yA, int& xB, int& yB)
@@ -574,7 +574,7 @@ float GameSimulation::DoLiteCollision(GameCell& a, GameCell& b, uint8_t directio
     }
 
     if (target_mat.CanSlide)
-    {        
+    {
         auto TrySlide = [&](int sign)
             {
                 const int slideX = xA + tangentX * sign;
@@ -601,13 +601,13 @@ float GameSimulation::DoLiteCollision(GameCell& a, GameCell& b, uint8_t directio
 
         }
     }
-   
+
 
     DoCollision(a, GameField(xB, yB), direction, xA, yA);
     return 0.f;
 }
 
-   
+
 
 
 void GameSimulation::NormalizeVelocity()
@@ -634,8 +634,8 @@ void GameSimulation::NormalizeVelocity()
                 {
                     i.VelX *= 0.99;
                     i.VelY *= 0.99;
-                    if (abs(i.VelX) < 0.01f) i.VelX = 0.f;
-                    if (abs(i.VelY) < 0.01f) i.VelY = 0.f;
+                    if (std::abs(i.VelX) < 0.01f) i.VelX = 0.f;
+                    if (std::abs(i.VelY) < 0.01f) i.VelY = 0.f;
 
                     if (cat == StateCategoryEnum::liquid)
                     {
