@@ -22,7 +22,7 @@ struct GameCell
 	float Pressure = 0.f;
 
 	
-	float MotivationX = 0.f, MotivationY = 0.f;
+	//float MotivationX = 0.f, MotivationY = 0.f;
 
 };
 

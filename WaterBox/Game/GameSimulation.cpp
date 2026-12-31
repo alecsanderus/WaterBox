@@ -292,14 +292,19 @@ void GameSimulation::ProcessLiquidPressure() {
 
                 //tec.VelX += diff / mat.Density / 30;
                 //tecB.VelX += diff  / matB.Density / 30;
-                tec.MotivationX += diff / mat.Density / 30;
-                tecB.MotivationX += diff / matB.Density / 30;
+                //
+                //
+                //
+                //tec.MotivationX += diff / mat.Density / 30;
+                //tecB.MotivationX += diff / matB.Density / 30;
             }
             else {
                 float diff = tec.Pressure;
                 diff *= static_cast<float> (step);
                 //tec.VelX += diff / mat.Density / 10;
-                tec.MotivationX += diff / mat.Density / 10;
+                //
+                //
+                //tec.MotivationX += diff / mat.Density / 10;
             }
         }
     }
@@ -336,14 +341,18 @@ void GameSimulation::ProcessLiquidPressure() {
 
             //tec.VelY += diff * 0.0001f;
             //tecB.VelY += diff * 0.0001f;
-             tec.MotivationY += diff * 0.0001f;
-            tecB.MotivationY += diff * 0.0001f;
+            //
+            //
+            //
+            //
+            //tec.MotivationY += diff * 0.0001f;
+            //tecB.MotivationY += diff * 0.0001f;
 
         }
     }
 }
 
-void GameSimulation::ProcessLiquidMovement()
+/*void GameSimulation::ProcessLiquidMovement()
 {
     auto& config = GameConfigManager::GetGameConfigManager();
 
@@ -359,7 +368,7 @@ void GameSimulation::ProcessLiquidMovement()
         for (int x = startX; x != endX; x += stepX)
         {
             auto& tec = GameField(x, y);
-            if (!tec.Active || tec.Updating == 7 || tec.Updating == 8) continue;
+            if (!tec.Active /*|| tec.Updating == 7 || tec.Updating == 8#1#) continue;
 
             tec.Updating = 7;
 
@@ -367,18 +376,18 @@ void GameSimulation::ProcessLiquidMovement()
 
             if (mat.StateCategory != StateCategoryEnum::liquid) continue;
 
-
-            auto TrySlide = [&](int sign)
+            if (RandomFloat(x, y, TecTick, 7) >0.2f) {
+                auto TrySlide = [&](int sign)
                 {
                     if (IsOutOfBounds(x + sign, y) || GameField(x + sign, y).Active) return false;
                     std::swap(tec, GameField(x + sign, y));
                     return true;
                 };
 
-            int firstSign = RandomFloat(x, y, TecTick, 5) > 0.5f ? 1 : -1;
+                int firstSign = RandomFloat(x, y, TecTick, 5) > 0.5f ? 1 : -1;
 
-            if (TrySlide(firstSign) || TrySlide(-firstSign))  continue;
-
+                if (TrySlide(firstSign) || TrySlide(-firstSign))  continue;
+            }
 
             if (tec.Pressure > mat.Density * 20)
             {
@@ -408,7 +417,7 @@ void GameSimulation::ProcessLiquidMovement()
                             int nx = tecX + dx[i];
                             int ny = tecY + dy[i];
 
-                            if (!IsOutOfBounds(nx, ny) && GameField(nx, ny).Updating != 8 && GameField(nx, ny).Active &&
+                            if (!IsOutOfBounds(nx, ny)/* && GameField(nx, ny).Updating != 8 #1#&& GameField(nx, ny).Active &&
                                 config.Materials.GetElement(GameField(nx, ny).OriginalMaterialID).StateCategory == StateCategoryEnum::liquid)
                             {
                                 GameCell* cell = &GameField(nx, ny);
@@ -464,7 +473,316 @@ void GameSimulation::ProcessLiquidMovement()
 
 
 
+}*/
+// БОЛЬШАЯ БЛЁБА
+
+
+void GameSimulation::ProcessLiquidMovement() {
+    auto &config = GameConfigManager::GetGameConfigManager();
+
+
+    bool reverseX = (TecTick & 1);
+    int startX = reverseX ? GameSizeX - 1 : 0;
+    int endX = reverseX ? -1 : GameSizeX;
+    int stepX = reverseX ? -1 : 1;
+
+
+    for (int y = GameSizeY - 1; y >= 0; y--) {
+        for (int x = startX; x != endX; x += stepX) {
+            auto &tec = GameField(x, y);
+            if (!tec.Active || tec.Updating == 7 || tec.Updating == 8) continue;
+
+            tec.Updating = 7;
+
+            auto &mat = config.Materials.GetElement(tec.OriginalMaterialID);
+
+            if (mat.StateCategory != StateCategoryEnum::liquid) continue;
+
+            if (RandomFloat(x, y, TecTick, 7) > 0.2f) {
+                auto TrySlide = [&](int sign) {
+                    if (IsOutOfBounds(x + sign, y) || GameField(x + sign, y).Active) return false;
+                    std::swap(tec, GameField(x + sign, y));
+
+                    if (RandomFloat(x, y, TecTick, 8) > 0.6f) {
+                        if (!IsOutOfBounds(x + sign*2, y) && !GameField(x + sign*2, y).Active)
+                            std::swap(GameField(x + sign, y), GameField(x + sign*2, y));
+                    }
+
+                    return true;
+                };
+
+                int firstSign = RandomFloat(x, y, TecTick, 5) > 0.5f ? 1 : -1;
+
+                if (TrySlide(firstSign) || TrySlide(-firstSign)) continue;
+            }
+
+
+        }
+    }
+
+
+    Vector2D<size_t> parent(GameSizeX, GameSizeY, 0);
+    Vector2D<uint8_t> rank(GameSizeX, GameSizeY, 0);
+
+    auto FindRoot = [&](size_t index) {
+        size_t root = index;
+        while (parent(root) != root)
+            root = parent(root);
+
+        while (parent(index) != index) {
+            const size_t next = parent(index);
+            parent(index) = root;
+            index = next;
+        }
+        return root;
+    };
+
+    auto IsLiquid = [&](const size_t x, const size_t y) {
+        const GameCell &cell = GameField(x, y);
+        return cell.Active && config.Materials.GetElement(cell.OriginalMaterialID).StateCategory == StateCategoryEnum::liquid;
+    };
+
+    auto Unite = [&](const size_t a, const size_t b) {
+        size_t rootA = FindRoot(a);
+        size_t rootB = FindRoot(b);
+        if (rootA == rootB) return;
+
+        if (rank(rootA) < rank(rootB))
+            std::swap(rootA, rootB);
+
+        parent(rootB) = rootA;
+        if (rank(rootA) == rank(rootB))
+            rank(rootA)++;
+    };
+
+
+    for (int y = 0; y < GameSizeY; y++) {
+        for (int x = 0; x < GameSizeX; x++) {
+            if (!IsLiquid(x, y)) continue;
+
+            const size_t index = parent.GetIndex(x, y);
+            parent(index) = index;
+
+            if (x > 0 && IsLiquid(x - 1, y))
+                Unite(index, parent.GetIndex(x - 1, y));
+            if (y > 0 && IsLiquid(x, y - 1))
+                Unite(index, parent.GetIndex(x, y - 1));
+        }
+    }
+
+    struct Point {
+        int x, y;
+    };
+
+    size_t cellCount = GameSizeX * GameSizeY;
+
+    struct SurfacePatch {
+        size_t component = -1;
+        int medianY = 0;
+        std::vector<Point> candidates;
+    };
+
+
+    Vector2D <size_t> surfaceRoot(GameSizeX, GameSizeY, cellCount);
+    Vector2D <uint8_t> onlyDonor(GameSizeX, GameSizeY, 0);
+
+
+    for (int y = 0; y < GameSizeY; y++) {
+        for (int x = 0; x < GameSizeX; x++) {
+            if (!IsLiquid(x, y))
+                continue;
+
+            const bool airAbove = (y > 0) && !GameField(x, y - 1).Active;
+            const bool airLeft = (x > 0) && !GameField(x - 1, y).Active;
+            const bool airRight = (x + 1 < GameSizeX) && !GameField(x + 1, y).Active;
+
+            if (!airAbove && !airLeft && !airRight)
+                continue;
+
+
+            surfaceRoot(x, y) = FindRoot(parent.GetIndex(x, y));
+
+
+
+
+        }
+    }
+
+
+
+    Vector2D <uint8_t> visited(GameSizeX, GameSizeY, 0);
+    std::vector<SurfacePatch> patches;
+    std::vector<size_t> stack;
+    stack.reserve(GameSizeX);
+
+    for (int y = 0; y < GameSizeY; y++)
+    {
+        for (int x = 0; x < GameSizeX; x++)
+        {
+            size_t Index = surfaceRoot.GetIndex (x, y);
+            size_t component = surfaceRoot (Index);
+
+            if (component == cellCount || visited(Index))
+                continue;
+
+            visited(Index) = 1;
+
+            SurfacePatch patch;
+            patch.component = component;
+            std::vector<int> patchY;
+            std::vector<Point> points;
+
+            stack.clear();
+            stack.push_back(Index);
+
+            while (!stack.empty())
+            {
+                size_t current = stack.back();
+                stack.pop_back();
+                int currentX = static_cast<int> (current % GameSizeX);
+                int currentY = static_cast<int> (current / GameSizeX);
+
+                points.push_back({ currentX, currentY });
+                patchY.push_back(currentY);
+
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (dx == 0 && dy == 0)
+                            continue;
+
+                        int nextX = currentX + dx;
+                        int nextY = currentY + dy;
+                        if (IsOutOfBounds(nextX, nextY)) continue;
+
+                        size_t neighbour = surfaceRoot.GetIndex(nextX, nextY);
+
+                        if (visited(neighbour) || surfaceRoot(neighbour) != component) continue;
+
+                        visited(neighbour) = 1;
+                        stack.push_back(neighbour);
+                    }
+                }
+            }
+
+            std::sort(patchY.begin(), patchY.end());
+            patch.medianY = patchY[patchY.size() / 2];
+
+
+            std::sort(points.begin(), points.end(), [&](const Point& a, const Point& b)
+            {
+                if (a.x != b.x)
+                    return a.x < b.x;
+                const int da = std::abs(a.y - patch.medianY);
+                const int db = std::abs(b.y - patch.medianY);
+                if (da != db)
+                    return da < db;
+                return a.y < b.y;
+            });
+
+            for (size_t i = 0; i < points.size();) {
+                patch.candidates.push_back(points[i]);
+                int column = points[i].x;
+                while (i < points.size() && points[i].x == column)  i++;
+            }
+
+            patches.push_back(std::move(patch));
+        }
+    }
+
+
+    size_t donorPatchIndex = cellCount;
+    size_t receiverPatchIndex = cellCount;
+    size_t bestPairScore = 0;
+    int bestLevelDifference = 0;
+
+    for (size_t i = 0; i < patches.size(); ++i) {
+        for (size_t j = i + 1; j < patches.size(); ++j) {
+            if (patches[i].component != patches[j].component)
+                continue;
+
+            int difference = std::abs(patches[i].medianY - patches[j].medianY);
+            if (difference < 3)
+                continue;
+
+            size_t donorIndex = patches[i].medianY < patches[j].medianY ? i : j;
+            size_t receiverIndex = donorIndex == i ? j : i;
+
+
+            size_t usableWidth = std::min(patches[donorIndex].candidates.size(), patches[receiverIndex].candidates.size());
+
+            size_t score = difference * usableWidth;
+
+            if (score > bestPairScore) {
+                bestPairScore = score;
+                bestLevelDifference = difference;
+                donorPatchIndex = donorIndex;
+                receiverPatchIndex = receiverIndex;
+            }
+        }
+    }
+
+
+
+    if (donorPatchIndex == cellCount || receiverPatchIndex == cellCount)
+        return;
+
+    const SurfacePatch& donorPatch = patches[donorPatchIndex];
+    const SurfacePatch& receiverPatch = patches[receiverPatchIndex];
+
+    size_t selectedComponent = donorPatch.component;
+
+
+    size_t transferCount = std::clamp(bestLevelDifference * 2, 1, 48);
+    transferCount = std::min(transferCount, std::min(donorPatch.candidates.size(), receiverPatch.candidates.size()));
+
+    if (transferCount <= 0)
+        return;
+
+    auto CreateSpacedIndex = [](const size_t i, const size_t total, const size_t count, const size_t phase) -> size_t
+    {
+        const size_t base = (i * total) / count;
+        return (base + phase) % total;
+    };
+
+    const size_t donorPhase = static_cast<size_t>(TecTick) % donorPatch.candidates.size();
+    const size_t receiverPhase = (static_cast<size_t>(TecTick) * 7u + 3u) % receiverPatch.candidates.size();
+
+    std::vector<uint8_t> donorUsed(GameSizeX, 0);
+    std::vector<uint8_t> receiverUsed(GameSizeX, 0);
+    int movedCount = 0;
+
+    for (size_t i = 0; i < transferCount; ++i)
+    {
+        const size_t donorIndex = CreateSpacedIndex(i, donorPatch.candidates.size(),transferCount, donorPhase);
+        const size_t receiverIndex = CreateSpacedIndex(i, receiverPatch.candidates.size(), transferCount, receiverPhase);
+
+        const Point source = donorPatch.candidates[donorIndex];
+        const Point destination = receiverPatch.candidates[receiverIndex];
+
+        if (donorUsed[source.x] || receiverUsed[destination.x])
+            continue;
+
+        int destinationY = destination.y - 1;
+        if (destinationY < 0 || GameField(destination.x, destinationY).Active) continue;
+
+        std::swap(GameField(source.x, source.y), GameField(destination.x, destinationY));
+
+
+        GameCell& placed = GameField(destination.x, destinationY);
+        placed.VelX = 0.f;
+        placed.VelY = 0.f;
+        placed.Pressure = 0.f;
+        placed.Updating = 8;
+
+        donorUsed[static_cast<size_t>(source.x)] = 1;
+        receiverUsed[static_cast<size_t>(destination.x)] = 1;
+        ++movedCount;
+    }
+
 }
+
 
 
 void GameSimulation::DoCollision(GameCell& a, GameCell& b, const uint8_t direction, int x, int y, const float size)
@@ -640,8 +958,6 @@ void GameSimulation::NormalizeVelocity()
                     if (cat == StateCategoryEnum::liquid)
                     {
                         i.Pressure = std::max (i.Pressure * 0.95f, 0.f);
-                        i.MotivationX *= 0.9f;
-                        i.MotivationY *= 0.9f;
                     }
 
                 }
@@ -656,7 +972,7 @@ inline uint32_t GameSimulation::Deterministic_hash(const uint32_t x, const uint3
    
     uint32_t state = x * 73856093U ^ y * 19349663U ^ tick * 83492791U ^ type * 2654435761U;
 
-    state ^= state >> 16; 
+    state ^= state >> 16;
     state *= 0x85ebca6b;
     state ^= state >> 13;
     state *= 0xc2b2ae35;
