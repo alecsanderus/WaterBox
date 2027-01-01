@@ -1,4 +1,7 @@
 #include "GameSimulation.h"
+
+#include <map>
+
 #include "GameConfigManager.h"
 
 
@@ -580,6 +583,9 @@ void GameSimulation::ProcessLiquidMovement() {
         size_t component = -1;
         int medianY = 0;
         std::vector<Point> candidates;
+
+        std::vector<std::pair <size_t,size_t>> moveTo;
+        size_t scoreSumm = 0;
     };
 
 
@@ -601,10 +607,6 @@ void GameSimulation::ProcessLiquidMovement() {
 
 
             surfaceRoot(x, y) = FindRoot(parent.GetIndex(x, y));
-
-
-
-
         }
     }
 
@@ -692,10 +694,35 @@ void GameSimulation::ProcessLiquidMovement() {
     }
 
 
-    size_t donorPatchIndex = cellCount;
-    size_t receiverPatchIndex = cellCount;
-    size_t bestPairScore = 0;
-    int bestLevelDifference = 0;
+    std::map <size_t, int> maxHeight;
+    std::map <size_t, SurfacePatch> additionalPatches;
+
+    for (int y = 0; y < GameSizeY; y++) {
+        for (int x = 0; x < GameSizeX; x++) {
+            if (!IsLiquid(x, y))
+                continue;
+            if (y!=0 && (!GameField (x,y-1).Active || IsLiquid(x, y-1)))
+                continue;
+            size_t componentIndex = FindRoot (parent.GetIndex(x,y));
+
+            auto [it, inserted] = maxHeight.try_emplace(componentIndex, y);
+            if (it->second != y) continue;
+
+            auto & patch = additionalPatches[componentIndex];
+            patch.candidates.emplace_back(x,y);
+        }
+    }
+
+    for (auto& [componentIndex, patch] : additionalPatches) {
+        patch.medianY = maxHeight[componentIndex];
+        patch.component = componentIndex;
+        patches.push_back(std::move(patch));
+    }
+
+
+
+
+
 
     for (size_t i = 0; i < patches.size(); ++i) {
         for (size_t j = i + 1; j < patches.size(); ++j) {
@@ -712,77 +739,132 @@ void GameSimulation::ProcessLiquidMovement() {
 
             size_t usableWidth = std::min(patches[donorIndex].candidates.size(), patches[receiverIndex].candidates.size());
 
-            size_t score = difference * usableWidth;
+            size_t score = difference + usableWidth / 2;
 
-            if (score > bestPairScore) {
-                bestPairScore = score;
-                bestLevelDifference = difference;
-                donorPatchIndex = donorIndex;
-                receiverPatchIndex = receiverIndex;
+            patches[donorIndex].scoreSumm += score;
+            patches[donorIndex].moveTo.emplace_back(receiverIndex, score);
+        }
+    }
+
+    std::vector<uint8_t> donorUsed(GameSizeX, 0);
+    std::vector<uint8_t> receiverUsed(GameSizeX, 0);
+
+    for (auto& donorPatch : patches)
+    {
+        std::ranges::sort (donorPatch.moveTo, std::ranges::greater{}, &std::pair<size_t, size_t>::second);
+
+        for (auto [receiverIndex, tecCost] : donorPatch.moveTo) {
+
+            const SurfacePatch& receiverPatch = patches[receiverIndex];
+
+            size_t selectedComponent = donorPatch.component;
+
+            size_t maxTransfer = (48 * tecCost) / donorPatch.scoreSumm;
+            if (maxTransfer <= 0) continue;
+
+            size_t transferCount = std::clamp<size_t>(tecCost, 1, maxTransfer);
+
+
+            transferCount = std::min(transferCount, std::min(donorPatch.candidates.size(), receiverPatch.candidates.size()));
+
+            if (transferCount <= 0)
+                return;
+
+            auto CreateSpacedIndex = [](const size_t i, const size_t total, const size_t count, const size_t phase) -> size_t
+            {
+                const size_t base = (i * total) / count;
+                return (base + phase) % total;
+            };
+
+            const size_t donorPhase = static_cast<size_t>(TecTick) % donorPatch.candidates.size();
+            const size_t receiverPhase = (static_cast<size_t>(TecTick) * 7u + 3u) % receiverPatch.candidates.size();
+
+            int movedCount = 0;
+
+            for (size_t i = 0; i < transferCount; ++i)
+            {
+                const size_t donorIndex = CreateSpacedIndex(i, donorPatch.candidates.size(),transferCount, donorPhase);
+                const size_t receiverIndex = CreateSpacedIndex(i, receiverPatch.candidates.size(), transferCount, receiverPhase);
+
+                const Point source = donorPatch.candidates[donorIndex];
+                const Point destination = receiverPatch.candidates[receiverIndex];
+
+                if (donorUsed[source.x] || receiverUsed[destination.x])
+                    continue;
+
+                int destinationY = destination.y - 1;
+                if (destinationY < 0 || GameField(destination.x, destinationY).Active) continue;
+
+                std::swap(GameField(source.x, source.y), GameField(destination.x, destinationY));
+
+
+                GameCell& placed = GameField(destination.x, destinationY);
+                placed.VelX = 0.f;
+                placed.VelY = 0.f;
+                placed.Pressure = 0.f;
+                placed.Updating = 8;
+
+                donorUsed[static_cast<size_t>(source.x)] = 1;
+                receiverUsed[static_cast<size_t>(destination.x)] = 1;
+                ++movedCount;
             }
         }
     }
 
 
+    for (auto &tecPatch: patches) {
+        std::ranges::sort(tecPatch.candidates, std::ranges::less{}, &Point::y);
 
-    if (donorPatchIndex == cellCount || receiverPatchIndex == cellCount)
-        return;
-
-    const SurfacePatch& donorPatch = patches[donorPatchIndex];
-    const SurfacePatch& receiverPatch = patches[receiverPatchIndex];
-
-    size_t selectedComponent = donorPatch.component;
-
-
-    size_t transferCount = std::clamp(bestLevelDifference * 2, 1, 48);
-    transferCount = std::min(transferCount, std::min(donorPatch.candidates.size(), receiverPatch.candidates.size()));
-
-    if (transferCount <= 0)
-        return;
-
-    auto CreateSpacedIndex = [](const size_t i, const size_t total, const size_t count, const size_t phase) -> size_t
-    {
-        const size_t base = (i * total) / count;
-        return (base + phase) % total;
-    };
-
-    const size_t donorPhase = static_cast<size_t>(TecTick) % donorPatch.candidates.size();
-    const size_t receiverPhase = (static_cast<size_t>(TecTick) * 7u + 3u) % receiverPatch.candidates.size();
-
-    std::vector<uint8_t> donorUsed(GameSizeX, 0);
-    std::vector<uint8_t> receiverUsed(GameSizeX, 0);
-    int movedCount = 0;
-
-    for (size_t i = 0; i < transferCount; ++i)
-    {
-        const size_t donorIndex = CreateSpacedIndex(i, donorPatch.candidates.size(),transferCount, donorPhase);
-        const size_t receiverIndex = CreateSpacedIndex(i, receiverPatch.candidates.size(), transferCount, receiverPhase);
-
-        const Point source = donorPatch.candidates[donorIndex];
-        const Point destination = receiverPatch.candidates[receiverIndex];
-
-        if (donorUsed[source.x] || receiverUsed[destination.x])
+        if (tecPatch.candidates.size() < 2)
             continue;
 
-        int destinationY = destination.y - 1;
-        if (destinationY < 0 || GameField(destination.x, destinationY).Active) continue;
+        size_t l = 0;
+        size_t r = tecPatch.candidates.size() - 1;
 
-        std::swap(GameField(source.x, source.y), GameField(destination.x, destinationY));
+        int remind = 10;
+        while (l < r && remind > 0) {
+            const Point source = tecPatch.candidates[l];
+            const Point destination = tecPatch.candidates[r];
+
+            if (destination.y - source.y < 3)
+                break;
+
+            if (donorUsed[source.x]) {
+                l++;
+                continue;
+            }
+            if (receiverUsed[destination.x]) {
+                r--;
+                continue;
+            }
+
+            int destinationY = destination.y - 1;
+            if (destinationY < 0 || GameField(destination.x, destinationY).Active) {
+                r--;
+                continue;
+            }
+
+            std::swap(GameField(source.x, source.y), GameField(destination.x, destinationY));
 
 
-        GameCell& placed = GameField(destination.x, destinationY);
-        placed.VelX = 0.f;
-        placed.VelY = 0.f;
-        placed.Pressure = 0.f;
-        placed.Updating = 8;
+            GameCell &placed = GameField(destination.x, destinationY);
+            placed.VelX = 0.f;
+            placed.VelY = 0.f;
+            placed.Pressure = 0.f;
+            placed.Updating = 8;
 
-        donorUsed[static_cast<size_t>(source.x)] = 1;
-        receiverUsed[static_cast<size_t>(destination.x)] = 1;
-        ++movedCount;
+            donorUsed[static_cast<size_t>(source.x)] = 1;
+            receiverUsed[static_cast<size_t>(destination.x)] = 1;
+            r--;
+            l++;
+            remind--;
+        }
     }
 
-}
 
+
+
+}
 
 
 void GameSimulation::DoCollision(GameCell& a, GameCell& b, const uint8_t direction, int x, int y, const float size)
